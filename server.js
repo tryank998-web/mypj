@@ -37,6 +37,7 @@ const PROXY_KEY = process.env.PROXY_KEY || "";
 const MAX_ATTEMPTS = Number(process.env.MAX_ATTEMPTS ?? 0);
 const MAX_PROXIES_PER_COMBO = Number(process.env.MAX_PROXIES_PER_COMBO ?? 10);
 const PROXY_COOLDOWN_SEC = Number(process.env.PROXY_COOLDOWN_SEC ?? 45);
+const PROXY_MAX_COOLDOWN_SEC = Number(process.env.PROXY_MAX_COOLDOWN_SEC ?? 1800);
 const REQUEST_TIMEOUT_MS = Number(process.env.REQUEST_TIMEOUT_MS || 120000);
 
 let locations = parseLocations(process.env.LOCATIONS, DEFAULT_LOCATIONS);
@@ -45,6 +46,7 @@ let accounts = loadAccounts(process.env, path.join(__dirname, "accounts"));
 
 const state = new StateStore(path.join(__dirname, "state.json"), {
   cooldownSec: PROXY_COOLDOWN_SEC,
+  maxCooldownSec: PROXY_MAX_COOLDOWN_SEC,
 });
 const logsDir = path.join(__dirname, "logs");
 const monitor = new Monitor(200, logsDir);
@@ -130,6 +132,7 @@ function buildStatusSnapshot() {
       maxAttempts: MAX_ATTEMPTS,
       maxProxiesPerCombo: MAX_ATTEMPTS === 0 ? MAX_PROXIES_PER_COMBO : 0,
       proxyCooldownSec: PROXY_COOLDOWN_SEC,
+      proxyMaxCooldownSec: PROXY_MAX_COOLDOWN_SEC,
       requestTimeoutMs: REQUEST_TIMEOUT_MS,
       retryStatus: RETRY_STATUS,
       hasProxyKey: Boolean(PROXY_KEY),
@@ -192,6 +195,30 @@ async function handleDashboardRoutes(req, res, url) {
     monitor.broadcast("snapshot", snap);
     monitor.logInfo(`서비스 계정 다시 로드 완료 (${accounts.length}개)`);
     sendJson(res, 200, { ok: true, accountCount: accounts.length });
+    return true;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/proxies/toggle") {
+    const rawBody = await readRequestBody(req);
+    let parsed;
+    try {
+      parsed = JSON.parse(rawBody.toString("utf8") || "{}");
+    } catch {
+      sendJson(res, 400, { ok: false, error: "Invalid JSON" });
+      return true;
+    }
+    const targetProxy = parsed?.proxy;
+    if (!targetProxy || !proxies.includes(targetProxy)) {
+      sendJson(res, 404, { ok: false, error: "Proxy not found" });
+      return true;
+    }
+    const disabled = state.toggleProxyDisabled(targetProxy);
+    const snap = buildStatusSnapshot();
+    monitor.broadcast("snapshot", snap);
+    monitor.logInfo(
+      `프록시 ${disabled ? "수동 제외" : "복구"}: ${targetProxy}`
+    );
+    sendJson(res, 200, { ok: true, proxy: targetProxy, disabled });
     return true;
   }
 
@@ -424,7 +451,7 @@ server.listen(PORT, HOST, () => {
   monitor.logInfo(`실시간 웹 대시보드: http://${HOST}:${PORT}/ui`);
   monitor.logInfo(`파일 로그 저장 경로: ${logsDir}`);
   monitor.logInfo(
-    `로드 완료 — 프록시 ${proxies.length}개 | 서비스 계정 ${accounts.length}개 | 리전 ${locations.length}개 (${locations.join(", ")}) | 429 쿨다운 ${PROXY_COOLDOWN_SEC}초 | ${comboLimitText}`
+    `로드 완료 — 프록시 ${proxies.length}개 | 서비스 계정 ${accounts.length}개 | 리전 ${locations.length}개 (${locations.join(", ")}) | 429 쿨다운 ${PROXY_COOLDOWN_SEC}초 (0% 최대 ${PROXY_MAX_COOLDOWN_SEC}초) | ${comboLimitText}`
   );
   if (!PROXY_KEY) {
     monitor.logInfo("경고: PROXY_KEY가 설정되지 않았습니다. .env 파일을 확인하세요.");

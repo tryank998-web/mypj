@@ -25,7 +25,7 @@
       padding: 20px;
       line-height: 1.5;
     }
-    .container { max-width: 1200px; margin: 0 auto; }
+    .container { max-width: 1240px; margin: 0 auto; }
     header {
       display: flex;
       justify-content: space-between;
@@ -51,6 +51,13 @@
       font-size: 13px;
     }
     button:hover { border-color: var(--blue); color: var(--blue); }
+    .btn-sm {
+      padding: 3px 9px;
+      font-size: 11px;
+      border-radius: 6px;
+    }
+    .btn-danger:hover { border-color: var(--red); color: var(--red); }
+    .btn-ok:hover { border-color: var(--green); color: var(--green); }
     .grid-kpi {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
@@ -76,6 +83,7 @@
       vertical-align: top;
     }
     th { color: var(--muted); font-weight: 600; font-size: 12px; }
+    tr.dimmed { opacity: 0.5; }
     .badge {
       display: inline-block;
       padding: 2px 7px;
@@ -98,8 +106,8 @@
     }
     .arrow { color: var(--muted); font-size: 11px; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .two-col { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; }
-    @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+    .two-col { display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px; }
+    @media (max-width: 960px) { .two-col { grid-template-columns: 1fr; } }
     .empty { color: var(--muted); text-align: center; padding: 20px; font-size: 13px; }
   </style>
 </head>
@@ -127,13 +135,13 @@
       <div class="card" style="grid-column: span 2;">
         <div class="kpi-label">현재 우선 조합 (마지막 성공 · 캐시 유지)</div>
         <div class="kpi-val mono" style="font-size:15px;" id="kpiLastKey">없음 (첫 요청 대기 중)</div>
-        <div class="kpi-sub" id="kpiOrderInfo">전환 순서: 성공률 높은 프록시 → 나머지 프록시 → 계정 → 리전</div>
+        <div class="kpi-sub" id="kpiOrderInfo">전환 순서: 활성 계정·리전 프록시 → 다음 계정 → 다음 리전</div>
       </div>
     </div>
 
     <div class="two-col">
       <div class="card">
-        <h2>프록시 우선순위 (성공률 기준 · 429 쿨다운 자동 제외)</h2>
+        <h2>프록시 우선순위 (성공률 기준 · 429 쿨다운 및 수동 제외)</h2>
         <table>
           <thead>
             <tr>
@@ -143,6 +151,7 @@
               <th>성공/실패</th>
               <th>평균 지연</th>
               <th>상태</th>
+              <th>관리</th>
             </tr>
           </thead>
           <tbody id="proxyBody"></tbody>
@@ -188,6 +197,15 @@
       return p === "direct" ? "direct" : p.replace(/^https?:\/\//i, "");
     }
 
+    function formatDuration(sec) {
+      if (sec >= 60) {
+        const m = Math.floor(sec / 60);
+        const s = sec % 60;
+        return s > 0 ? `${m}분 ${s}초` : `${m}분`;
+      }
+      return `${sec}초`;
+    }
+
     function statusBadge(st) {
       if (st === null || st === undefined) return '<span class="badge b-muted">대기</span>';
       if (typeof st === "number" && st >= 200 && st < 300) return `<span class="badge b-ok">${st}</span>`;
@@ -195,7 +213,18 @@
       return `<span class="badge b-err">${st}</span>`;
     }
 
+    async function toggleProxy(proxy) {
+      await fetch("/api/proxies/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ proxy }),
+      });
+    }
+
     function render(snap) {
+      const disabledCount = snap.proxyRanking.filter((p) => p.disabled).length;
+      const activeCount = snap.proxyRanking.length - disabledCount;
+
       $("kpiTotal").textContent = `${snap.totals.requests}건`;
       $("kpiRate").textContent =
         snap.totals.successRate !== null
@@ -204,30 +233,48 @@
       $("kpiLatency").textContent =
         snap.totals.avgLatencyMs !== null ? `${snap.totals.avgLatencyMs}ms` : "-";
       $("kpiMeta").textContent =
-        `프록시 ${snap.config.proxies.length} · 계정 ${snap.accounts.length} · 리전 ${snap.config.locations.length}`;
+        `프록시 ${activeCount}/${snap.config.proxies.length} · 계정 ${snap.accounts.length} · 리전 ${snap.config.locations.length}`;
       $("kpiLastKey").textContent = snap.lastKey || "없음 (첫 요청 대기 중)";
+
+      const limitInfo =
+        snap.config.maxAttempts === 0
+          ? snap.config.maxProxiesPerCombo > 0
+            ? `조합당 프록시 ${snap.config.maxProxiesPerCombo}개`
+            : "조합당 제한 없음"
+          : `전체 최대 ${snap.config.maxAttempts}회`;
       $("kpiOrderInfo").textContent =
-        `전환 순서: 성공률 높은 프록시 → 나머지 프록시 → 계정 → 리전 (429 쿨다운 ${snap.config.proxyCooldownSec ?? 45}초)`;
+        `기본 쿨다운 ${snap.config.proxyCooldownSec ?? 45}초 (0% 실패 누적 시 최대 ${formatDuration(snap.config.proxyMaxCooldownSec ?? 1800)}) · ${limitInfo}`;
 
       // Proxies
       const pRows = snap.proxyRanking
         .map((p) => {
-          const coolBadge =
-            p.cooldownRemainingSec > 0
-              ? ` <span class="badge b-warn">쿨다운 ${p.cooldownRemainingSec}초</span>`
-              : "";
+          let stateHtml = statusBadge(p.lastStatus);
+          if (p.disabled) {
+            stateHtml = '<span class="badge b-muted">제외됨</span>';
+          } else if (p.cooldownRemainingSec > 0) {
+            stateHtml += ` <span class="badge b-warn">쿨다운 ${formatDuration(p.cooldownRemainingSec)}</span>`;
+          }
+          const btnHtml = p.disabled
+            ? `<button class="btn-sm btn-ok" data-toggle-proxy="${p.proxy}">복구</button>`
+            : `<button class="btn-sm btn-danger" data-toggle-proxy="${p.proxy}">제외</button>`;
+
           return `
-          <tr>
+          <tr class="${p.disabled ? "dimmed" : ""}">
             <td>#${p.rank}</td>
             <td class="mono">${shortProxy(p.proxy)}</td>
             <td>${p.successRate !== null ? `<strong>${p.successRate}%</strong>` : '<span style="color:var(--muted)">미시도</span>'}</td>
             <td>${p.success} / ${p.fail}</td>
             <td>${p.avgLatencyMs !== null ? `${p.avgLatencyMs}ms` : "-"}</td>
-            <td>${statusBadge(p.lastStatus)}${coolBadge}</td>
+            <td>${stateHtml}</td>
+            <td>${btnHtml}</td>
           </tr>`;
         })
         .join("");
-      $("proxyBody").innerHTML = pRows || '<tr><td colspan="6" class="empty">등록된 프록시가 없습니다.</td></tr>';
+      $("proxyBody").innerHTML = pRows || '<tr><td colspan="7" class="empty">등록된 프록시가 없습니다.</td></tr>';
+
+      $("proxyBody").querySelectorAll("[data-toggle-proxy]").forEach((btn) => {
+        btn.addEventListener("click", () => toggleProxy(btn.getAttribute("data-toggle-proxy")));
+      });
 
       // Accounts
       const aRows = snap.accounts
