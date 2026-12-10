@@ -34,14 +34,17 @@ const HOP_BY_HOP_HEADERS = new Set([
 const HOST = process.env.HOST || "127.0.0.1";
 const PORT = Number(process.env.PORT || 8787);
 const PROXY_KEY = process.env.PROXY_KEY || "";
-const MAX_ATTEMPTS = Number(process.env.MAX_ATTEMPTS ?? 20);
+const MAX_ATTEMPTS = Number(process.env.MAX_ATTEMPTS ?? 0);
+const PROXY_COOLDOWN_SEC = Number(process.env.PROXY_COOLDOWN_SEC ?? 45);
 const REQUEST_TIMEOUT_MS = Number(process.env.REQUEST_TIMEOUT_MS || 120000);
 
 let locations = parseLocations(process.env.LOCATIONS, DEFAULT_LOCATIONS);
 let proxies = parseProxyList(process.env.PROXIES || "proxy43.wsock77.workers.dev");
 let accounts = loadAccounts(process.env, path.join(__dirname, "accounts"));
 
-const state = new StateStore(path.join(__dirname, "state.json"));
+const state = new StateStore(path.join(__dirname, "state.json"), {
+  cooldownSec: PROXY_COOLDOWN_SEC,
+});
 const logsDir = path.join(__dirname, "logs");
 const monitor = new Monitor(200, logsDir);
 const dashboardHtmlPath = path.join(__dirname, "public", "index.html");
@@ -124,6 +127,7 @@ function buildStatusSnapshot() {
       locations,
       proxies,
       maxAttempts: MAX_ATTEMPTS,
+      proxyCooldownSec: PROXY_COOLDOWN_SEC,
       requestTimeoutMs: REQUEST_TIMEOUT_MS,
       retryStatus: RETRY_STATUS,
       hasProxyKey: Boolean(PROXY_KEY),
@@ -408,7 +412,7 @@ server.listen(PORT, HOST, () => {
   monitor.logInfo(`실시간 웹 대시보드: http://${HOST}:${PORT}/ui`);
   monitor.logInfo(`파일 로그 저장 경로: ${logsDir}`);
   monitor.logInfo(
-    `로드 완료 — 프록시 ${proxies.length}개 | 서비스 계정 ${accounts.length}개 | 리전 ${locations.length}개 (${locations.join(", ")})`
+    `로드 완료 — 프록시 ${proxies.length}개 | 서비스 계정 ${accounts.length}개 | 리전 ${locations.length}개 (${locations.join(", ")}) | 429 쿨다운 ${PROXY_COOLDOWN_SEC}초`
   );
   if (!PROXY_KEY) {
     monitor.logInfo("경고: PROXY_KEY가 설정되지 않았습니다. .env 파일을 확인하세요.");

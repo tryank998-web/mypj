@@ -127,13 +127,13 @@
       <div class="card" style="grid-column: span 2;">
         <div class="kpi-label">현재 우선 조합 (마지막 성공 · 캐시 유지)</div>
         <div class="kpi-val mono" style="font-size:15px;" id="kpiLastKey">없음 (첫 요청 대기 중)</div>
-        <div class="kpi-sub">전환 순서: 성공률 높은 프록시 → 나머지 프록시 → 계정 → 리전</div>
+        <div class="kpi-sub" id="kpiOrderInfo">전환 순서: 성공률 높은 프록시 → 나머지 프록시 → 계정 → 리전</div>
       </div>
     </div>
 
     <div class="two-col">
       <div class="card">
-        <h2>프록시 우선순위 (성공률 기준 자동 정렬)</h2>
+        <h2>프록시 우선순위 (성공률 기준 · 429 쿨다운 자동 제외)</h2>
         <table>
           <thead>
             <tr>
@@ -142,7 +142,7 @@
               <th>성공률</th>
               <th>성공/실패</th>
               <th>평균 지연</th>
-              <th>최근 상태</th>
+              <th>상태</th>
             </tr>
           </thead>
           <tbody id="proxyBody"></tbody>
@@ -191,7 +191,7 @@
     function statusBadge(st) {
       if (st === null || st === undefined) return '<span class="badge b-muted">대기</span>';
       if (typeof st === "number" && st >= 200 && st < 300) return `<span class="badge b-ok">${st}</span>`;
-      if (st === 429) return `<span class="badge b-warn">429</span>`;
+      if (st === 429) return '<span class="badge b-warn">429</span>';
       return `<span class="badge b-err">${st}</span>`;
     }
 
@@ -206,20 +206,26 @@
       $("kpiMeta").textContent =
         `프록시 ${snap.config.proxies.length} · 계정 ${snap.accounts.length} · 리전 ${snap.config.locations.length}`;
       $("kpiLastKey").textContent = snap.lastKey || "없음 (첫 요청 대기 중)";
+      $("kpiOrderInfo").textContent =
+        `전환 순서: 성공률 높은 프록시 → 나머지 프록시 → 계정 → 리전 (429 쿨다운 ${snap.config.proxyCooldownSec ?? 45}초)`;
 
       // Proxies
       const pRows = snap.proxyRanking
-        .map(
-          (p) => `
+        .map((p) => {
+          const coolBadge =
+            p.cooldownRemainingSec > 0
+              ? ` <span class="badge b-warn">쿨다운 ${p.cooldownRemainingSec}초</span>`
+              : "";
+          return `
           <tr>
             <td>#${p.rank}</td>
             <td class="mono">${shortProxy(p.proxy)}</td>
             <td>${p.successRate !== null ? `<strong>${p.successRate}%</strong>` : '<span style="color:var(--muted)">미시도</span>'}</td>
             <td>${p.success} / ${p.fail}</td>
             <td>${p.avgLatencyMs !== null ? `${p.avgLatencyMs}ms` : "-"}</td>
-            <td>${statusBadge(p.lastStatus)}</td>
-          </tr>`
-        )
+            <td>${statusBadge(p.lastStatus)}${coolBadge}</td>
+          </tr>`;
+        })
         .join("");
       $("proxyBody").innerHTML = pRows || '<tr><td colspan="6" class="empty">등록된 프록시가 없습니다.</td></tr>';
 
