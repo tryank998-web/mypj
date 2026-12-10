@@ -271,8 +271,13 @@ async function handleProxyRequest(req, res, url) {
   let lastUpstream = null;
   let lastErrorText = "All proxy/account/location combinations failed";
 
+  let prevSaIdx = null;
   for (let n = 0; n < order.length; n++) {
-    const { proxy, sa, loc, key } = order[n];
+    const { proxy, sa, saIdx, loc, key } = order[n];
+    if (prevSaIdx !== null && saIdx !== prevSaIdx) {
+      state.clearVerifiedProxyCooldowns();
+    }
+    prevSaIdx = saIdx;
     const isLast = n === order.length - 1;
     const attemptStart = Date.now();
 
