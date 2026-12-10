@@ -35,6 +35,7 @@ const HOST = process.env.HOST || "127.0.0.1";
 const PORT = Number(process.env.PORT || 8787);
 const PROXY_KEY = process.env.PROXY_KEY || "";
 const MAX_ATTEMPTS = Number(process.env.MAX_ATTEMPTS ?? 0);
+const MAX_PROXIES_PER_COMBO = Number(process.env.MAX_PROXIES_PER_COMBO ?? 10);
 const PROXY_COOLDOWN_SEC = Number(process.env.PROXY_COOLDOWN_SEC ?? 45);
 const REQUEST_TIMEOUT_MS = Number(process.env.REQUEST_TIMEOUT_MS || 120000);
 
@@ -127,6 +128,7 @@ function buildStatusSnapshot() {
       locations,
       proxies,
       maxAttempts: MAX_ATTEMPTS,
+      maxProxiesPerCombo: MAX_ATTEMPTS === 0 ? MAX_PROXIES_PER_COMBO : 0,
       proxyCooldownSec: PROXY_COOLDOWN_SEC,
       requestTimeoutMs: REQUEST_TIMEOUT_MS,
       retryStatus: RETRY_STATUS,
@@ -224,7 +226,10 @@ async function handleProxyRequest(req, res, url) {
     return sendText(res, 500, "No service accounts found (accounts/*.json or SA_1..SA_20)");
   }
 
-  const fullOrder = state.buildOrder(proxies, accounts, locations);
+  const effectivePerCombo = MAX_ATTEMPTS === 0 ? MAX_PROXIES_PER_COMBO : 0;
+  const fullOrder = state.buildOrder(proxies, accounts, locations, {
+    maxProxiesPerCombo: effectivePerCombo,
+  });
   const order =
     MAX_ATTEMPTS > 0 && fullOrder.length > MAX_ATTEMPTS
       ? fullOrder.slice(0, MAX_ATTEMPTS)
@@ -408,11 +413,18 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
+  const comboLimitText =
+    MAX_ATTEMPTS === 0
+      ? MAX_PROXIES_PER_COMBO > 0
+        ? `조합당 프록시 ${MAX_PROXIES_PER_COMBO}개`
+        : "조합당 제한 없음"
+      : `전체 최대 ${MAX_ATTEMPTS}회`;
+
   monitor.logInfo(`Vertex AI 로컬 프록시 서버 시작: http://${HOST}:${PORT}`);
   monitor.logInfo(`실시간 웹 대시보드: http://${HOST}:${PORT}/ui`);
   monitor.logInfo(`파일 로그 저장 경로: ${logsDir}`);
   monitor.logInfo(
-    `로드 완료 — 프록시 ${proxies.length}개 | 서비스 계정 ${accounts.length}개 | 리전 ${locations.length}개 (${locations.join(", ")}) | 429 쿨다운 ${PROXY_COOLDOWN_SEC}초`
+    `로드 완료 — 프록시 ${proxies.length}개 | 서비스 계정 ${accounts.length}개 | 리전 ${locations.length}개 (${locations.join(", ")}) | 429 쿨다운 ${PROXY_COOLDOWN_SEC}초 | ${comboLimitText}`
   );
   if (!PROXY_KEY) {
     monitor.logInfo("경고: PROXY_KEY가 설정되지 않았습니다. .env 파일을 확인하세요.");
