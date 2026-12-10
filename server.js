@@ -42,7 +42,8 @@ let proxies = parseProxyList(process.env.PROXIES || "proxy43.wsock77.workers.dev
 let accounts = loadAccounts(process.env, path.join(__dirname, "accounts"));
 
 const state = new StateStore(path.join(__dirname, "state.json"));
-const monitor = new Monitor(200);
+const logsDir = path.join(__dirname, "logs");
+const monitor = new Monitor(200, logsDir);
 const dashboardHtmlPath = path.join(__dirname, "public", "index.html");
 
 function corsHeaders() {
@@ -405,6 +406,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, HOST, () => {
   monitor.logInfo(`Vertex AI 로컬 프록시 서버 시작: http://${HOST}:${PORT}`);
   monitor.logInfo(`실시간 웹 대시보드: http://${HOST}:${PORT}/ui`);
+  monitor.logInfo(`파일 로그 저장 경로: ${logsDir}`);
   monitor.logInfo(
     `로드 완료 — 프록시 ${proxies.length}개 | 서비스 계정 ${accounts.length}개 | 리전 ${locations.length}개 (${locations.join(", ")})`
   );
