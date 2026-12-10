@@ -1,0 +1,12 @@
+# 민감 정보 및 로컬 상태 파일
+.env
+.env.local
+state.json
+accounts/*.json
+!accounts/.gitkeep
+
+# Node / OS
+node_modules/
+.DS_Store
+Thumbs.db
+*.log

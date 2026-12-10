@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vertex AI 프록시 모니터</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --green: #22c55e;
+      --yellow: #f59e0b;
+      --red: #ef4444;
+      --blue: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 20px;
+      line-height: 1.5;
+    }
+    .container { max-width: 1200px; margin: 0 auto; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    h1 { margin: 0; font-size: 20px; display: flex; align-items: center; gap: 10px; }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--green); display: inline-block;
+    }
+    .dot.off { background: var(--red); }
+    .actions { display: flex; gap: 8px; }
+    button {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 7px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button:hover { border-color: var(--blue); color: var(--blue); }
+    .grid-kpi {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .kpi-val { font-size: 22px; font-weight: 700; word-break: break-all; }
+    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    h2 { margin: 0 0 12px; font-size: 15px; color: var(--blue); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .b-ok { background: rgba(34,197,94,0.18); color: var(--green); }
+    .b-warn { background: rgba(245,158,11,0.18); color: var(--yellow); }
+    .b-err { background: rgba(239,68,68,0.18); color: var(--red); }
+    .b-muted { background: rgba(148,163,184,0.18); color: var(--muted); }
+    .chain { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+    .step {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(15,23,42,0.7);
+      border: 1px solid var(--border);
+    }
+    .arrow { color: var(--muted); font-size: 11px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .two-col { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; }
+    @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+    .empty { color: var(--muted); text-align: center; padding: 20px; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1><span id="connDot" class="dot off"></span> Vertex AI 로컬 프록시 모니터</h1>
+      <div class="actions">
+        <button id="reloadBtn">계정 다시 로드</button>
+        <button id="resetBtn">통계 초기화</button>
+      </div>
+    </header>
+
+    <div class="grid-kpi">
+      <div class="card">
+        <div class="kpi-label">총 요청 / 성공률</div>
+        <div class="kpi-val" id="kpiTotal">0</div>
+        <div class="kpi-sub" id="kpiRate">성공률 -</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">평균 응답 시간</div>
+        <div class="kpi-val" id="kpiLatency">-</div>
+        <div class="kpi-sub" id="kpiMeta">리전/계정/프록시</div>
+      </div>
+      <div class="card" style="grid-column: span 2;">
+        <div class="kpi-label">현재 우선 조합 (마지막 성공 · 캐시 유지)</div>
+        <div class="kpi-val mono" style="font-size:15px;" id="kpiLastKey">없음 (첫 요청 대기 중)</div>
+        <div class="kpi-sub">전환 순서: 성공률 높은 프록시 → 나머지 프록시 → 계정 → 리전</div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <h2>프록시 우선순위 (성공률 기준 자동 정렬)</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>순위</th>
+              <th>프록시</th>
+              <th>성공률</th>
+              <th>성공/실패</th>
+              <th>평균 지연</th>
+              <th>최근 상태</th>
+            </tr>
+          </thead>
+          <tbody id="proxyBody"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>서비스 계정 & OAuth 토큰 캐시</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>계정</th>
+              <th>프로젝트</th>
+              <th>토큰 상태</th>
+            </tr>
+          </thead>
+          <tbody id="accountBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>실시간 요청 로그 (최근 200건)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>시각</th>
+            <th>모델 : 메서드</th>
+            <th>결과</th>
+            <th>소요</th>
+            <th>시도 경로 (프록시 / 계정 @ 리전)</th>
+          </tr>
+        </thead>
+        <tbody id="logBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    function shortProxy(p) {
+      return p === "direct" ? "direct" : p.replace(/^https?:\/\//i, "");
+    }
+
+    function statusBadge(st) {
+      if (st === null || st === undefined) return '<span class="badge b-muted">대기</span>';
+      if (typeof st === "number" && st >= 200 && st < 300) return `<span class="badge b-ok">${st}</span>`;
+      if (st === 429) return `<span class="badge b-warn">429</span>`;
+      return `<span class="badge b-err">${st}</span>`;
+    }
+
+    function render(snap) {
+      $("kpiTotal").textContent = `${snap.totals.requests}건`;
+      $("kpiRate").textContent =
+        snap.totals.successRate !== null
+          ? `성공 ${snap.totals.success} / 실패 ${snap.totals.fail} (${snap.totals.successRate}%)`
+          : "아직 요청 없음";
+      $("kpiLatency").textContent =
+        snap.totals.avgLatencyMs !== null ? `${snap.totals.avgLatencyMs}ms` : "-";
+      $("kpiMeta").textContent =
+        `프록시 ${snap.config.proxies.length} · 계정 ${snap.accounts.length} · 리전 ${snap.config.locations.length}`;
+      $("kpiLastKey").textContent = snap.lastKey || "없음 (첫 요청 대기 중)";
+
+      // Proxies
+      const pRows = snap.proxyRanking
+        .map(
+          (p) => `
+          <tr>
+            <td>#${p.rank}</td>
+            <td class="mono">${shortProxy(p.proxy)}</td>
+            <td>${p.successRate !== null ? `<strong>${p.successRate}%</strong>` : '<span style="color:var(--muted)">미시도</span>'}</td>
+            <td>${p.success} / ${p.fail}</td>
+            <td>${p.avgLatencyMs !== null ? `${p.avgLatencyMs}ms` : "-"}</td>
+            <td>${statusBadge(p.lastStatus)}</td>
+          </tr>`
+        )
+        .join("");
+      $("proxyBody").innerHTML = pRows || '<tr><td colspan="6" class="empty">등록된 프록시가 없습니다.</td></tr>';
+
+      // Accounts
+      const aRows = snap.accounts
+        .map(
+          (a) => `
+          <tr>
+            <td class="mono">${a.label}<div style="font-size:11px;color:var(--muted)">${a.email}</div></td>
+            <td class="mono">${a.projectId}</td>
+            <td>${
+              a.hasValidToken
+                ? `<span class="badge b-ok">캐시됨 (${Math.floor(a.remainingSec / 60)}분)</span>`
+                : '<span class="badge b-muted">미발급</span>'
+            }</td>
+          </tr>`
+        )
+        .join("");
+      $("accountBody").innerHTML =
+        aRows || '<tr><td colspan="3" class="empty">accounts/ 폴더에 JSON 키를 추가하세요.</td></tr>';
+
+      // Logs
+      const lRows = snap.recentLogs
+        .slice(0, 100)
+        .map((log) => {
+          const ts = new Date(log.timestamp).toLocaleTimeString("ko-KR", { hour12: false });
+          const chain = log.attempts
+            .map(
+              (a) =>
+                `<span class="step">${shortProxy(a.proxy)} · ${a.accountLabel}@${a.location} ${statusBadge(a.status)} ${a.latencyMs}ms</span>`
+            )
+            .join('<span class="arrow">→</span>');
+          return `
+            <tr>
+              <td class="mono" style="white-space:nowrap">${ts}</td>
+              <td class="mono">${log.model}:${log.method}</td>
+              <td>${statusBadge(log.finalStatus)}</td>
+              <td class="mono">${log.totalLatencyMs}ms</td>
+              <td><div class="chain">${chain}</div></td>
+            </tr>`;
+        })
+        .join("");
+      $("logBody").innerHTML =
+        lRows || '<tr><td colspan="5" class="empty">아직 처리된 요청이 없습니다.</td></tr>';
+    }
+
+    function connectSSE() {
+      const es = new EventSource("/api/events");
+      es.onopen = () => $("connDot").classList.remove("off");
+      es.onerror = () => $("connDot").classList.add("off");
+      es.addEventListener("snapshot", (e) => render(JSON.parse(e.data)));
+    }
+
+    $("resetBtn").addEventListener("click", async () => {
+      await fetch("/api/reset", { method: "POST" });
+    });
+    $("reloadBtn").addEventListener("click", async () => {
+      await fetch("/api/reload", { method: "POST" });
+    });
+
+    connectSSE();
+  </script>
+</body>
+</html>

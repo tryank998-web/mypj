@@ -1,0 +1,13 @@
+{
+  "name": "mypj-vertex-proxy",
+  "version": "1.0.0",
+  "description": "Local Node.js Vertex AI multi-proxy, multi-account, multi-region rotator with console and web monitoring",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}
